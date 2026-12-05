@@ -52,6 +52,31 @@ class Member extends Authenticatable
         'portal_last_login_at'      => 'datetime',
     ];
 
+    // ─── Scopes ─────────────────────────────────────────────────────────────
+
+    /**
+     * Recherche par nom. `full_name` est un accesseur, pas une colonne SQL :
+     * on cherche donc dans first_name, last_name, member_number et le nom du
+     * compte utilisateur lié. Chaque mot saisi doit correspondre à l'un de ces
+     * champs, ce qui permet de taper « Jean Pierre » ou « Pierre Jean ».
+     */
+    public function scopeSearchByName(\Illuminate\Database\Eloquent\Builder $query, string $search): \Illuminate\Database\Eloquent\Builder
+    {
+        $words = preg_split('/\s+/', trim($search), -1, PREG_SPLIT_NO_EMPTY);
+
+        foreach ($words as $word) {
+            $like = "%{$word}%";
+            $query->where(function ($q) use ($like) {
+                $q->where('first_name', 'like', $like)
+                    ->orWhere('last_name', 'like', $like)
+                    ->orWhere('member_number', 'like', $like)
+                    ->orWhereHas('user', fn($u) => $u->where('name', 'like', $like));
+            });
+        }
+
+        return $query;
+    }
+
     // ─── Accesseurs ─────────────────────────────────────────────────────────
 
     /**

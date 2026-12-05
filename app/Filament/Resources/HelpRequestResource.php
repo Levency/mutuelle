@@ -73,7 +73,10 @@ class HelpRequestResource extends Resource
     {
         return $table
             ->columns([
-                Tables\Columns\TextColumn::make('member.full_name')->label('Membre')->searchable()->sortable(),
+                Tables\Columns\TextColumn::make('member.full_name')->label('Membre')
+                    ->searchable(query: fn(\Illuminate\Database\Eloquent\Builder $query, string $search) => $query->whereHas('member', fn($q) => $q->searchByName($search)))
+                    ->sortable(query: fn(\Illuminate\Database\Eloquent\Builder $query, string $direction) => $query->orderBy(
+                        \App\Models\Member::select('last_name')->whereColumn('members.id', 'help_requests.member_id'), $direction)),
                 Tables\Columns\TextColumn::make('reason')->label('Motif')->limit(40),
                 Tables\Columns\TextColumn::make('amount_requested')->label('Montant demandé')->numeric(decimalPlaces: 2)->suffix(' ' . \App\Models\Setting::get('currency', 'Gourdes')),
                 Tables\Columns\TextColumn::make('status')

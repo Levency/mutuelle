@@ -160,8 +160,9 @@ class LoanResource extends Resource
                 Tables\Columns\TextColumn::make('id')->label('#')->sortable(),
                 Tables\Columns\TextColumn::make('member.full_name')
                     ->label('Membre')
-                    ->searchable()
-                    ->sortable(),
+                    ->searchable(query: fn(\Illuminate\Database\Eloquent\Builder $query, string $search) => $query->whereHas('member', fn($q) => $q->searchByName($search)))
+                    ->sortable(query: fn(\Illuminate\Database\Eloquent\Builder $query, string $direction) => $query->orderBy(
+                        \App\Models\Member::select('last_name')->whereColumn('members.id', 'loans.member_id'), $direction)),
                 Tables\Columns\TextColumn::make('principal_amount')->label('Capital')->numeric(decimalPlaces: 2)->suffix(' ' . \App\Models\Setting::get('currency', 'Gourdes')),
                 Tables\Columns\TextColumn::make('interest_rate')->label('Taux')->suffix('%'),
                 Tables\Columns\TextColumn::make('term_months')->label('Durée')->suffix(' mois'),

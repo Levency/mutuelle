@@ -84,8 +84,9 @@ class ContributionResource extends Resource
                     ->copyable(),
                 Tables\Columns\TextColumn::make('member.full_name')
                     ->label('Membre')
-                    ->searchable()
-                    ->sortable(),
+                    ->searchable(query: fn(\Illuminate\Database\Eloquent\Builder $query, string $search) => $query->whereHas('member', fn($q) => $q->searchByName($search)))
+                    ->sortable(query: fn(\Illuminate\Database\Eloquent\Builder $query, string $direction) => $query->orderBy(
+                        \App\Models\Member::select('last_name')->whereColumn('members.id', 'contributions.member_id'), $direction)),
                 Tables\Columns\TextColumn::make('member.member_number')
                     ->label('N° Membre')
                     ->searchable(),

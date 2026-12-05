@@ -127,15 +127,10 @@ class MemberResource extends Resource
 
                 Tables\Columns\TextColumn::make('full_name')
                     ->label('Nom complet')
-                    ->searchable(query: function (\Illuminate\Database\Eloquent\Builder $query, string $search): \Illuminate\Database\Eloquent\Builder {
-                        return $query
-                            ->where('first_name', 'like', "%{$search}%")
-                            ->orWhere('last_name', 'like', "%{$search}%")
-                            ->orWhereHas('user', function ($q) use ($search) {
-                                $q->where('name', 'like', "%{$search}%");
-                            });
-                    })
-                    ->sortable(),
+                    ->searchable(query: fn(\Illuminate\Database\Eloquent\Builder $query, string $search) => $query->searchByName($search))
+                    ->sortable(query: fn(\Illuminate\Database\Eloquent\Builder $query, string $direction) => $query
+                        ->orderBy('last_name', $direction)
+                        ->orderBy('first_name', $direction)),
 
                 Tables\Columns\TextColumn::make('phone')
                     ->label('Téléphone')
