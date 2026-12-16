@@ -24,7 +24,7 @@ class CreateContribution extends CreateRecord
         Fund::create([
             'type' => 'inflow',
             'amount' => $this->record->amount,
-            'description' => "Cotisation de {$this->record->member->user->name} — {$this->record->receipt_number}",
+            'description' => "Cotisation de {$this->record->member->full_name} — {$this->record->receipt_number}",
             'reference_type' => Contribution::class,
             'reference_id' => $this->record->id,
         ]);

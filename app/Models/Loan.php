@@ -20,6 +20,7 @@ class Loan extends Model
         'total_to_repay',
         'balance_remaining',
         'status',
+        'loan_date',
         'disbursement_date',
         'due_date',
     ];
@@ -29,6 +30,7 @@ class Loan extends Model
         'interest_rate' => 'decimal:2',
         'total_to_repay' => 'decimal:2',
         'balance_remaining' => 'decimal:2',
+        'loan_date' => 'date',
         'disbursement_date' => 'date',
         'due_date' => 'date',
     ];

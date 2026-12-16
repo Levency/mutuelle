@@ -119,6 +119,12 @@ class LoanResource extends Resource
 
             Forms\Components\Section::make('Dates')
                 ->schema([
+                    Forms\Components\DatePicker::make('loan_date')
+                        ->label('Date du prêt')
+                        ->default(now())
+                        ->maxDate(now())
+                        ->required(),
+
                     Forms\Components\DatePicker::make('disbursement_date')
                         ->label('Date de décaissement')
                         ->live()
@@ -128,7 +134,7 @@ class LoanResource extends Resource
                         ->label('Date d\'échéance finale')
                         ->readonly()
                         ->helperText('Calculée automatiquement selon la durée.'),
-                ])->columns(2),
+                ])->columns(3),
 
             Forms\Components\Hidden::make('total_to_repay'),
             Forms\Components\Hidden::make('balance_remaining'),
@@ -158,6 +164,7 @@ class LoanResource extends Resource
         return $table
             ->columns([
                 Tables\Columns\TextColumn::make('id')->label('#')->sortable(),
+                Tables\Columns\TextColumn::make('loan_date')->label('Date du prêt')->date('d/m/Y')->sortable(),
                 Tables\Columns\TextColumn::make('member.full_name')
                     ->label('Membre')
                     ->searchable(query: fn(\Illuminate\Database\Eloquent\Builder $query, string $search) => $query->whereHas('member', fn($q) => $q->searchByName($search)))
@@ -214,9 +221,16 @@ class LoanResource extends Resource
                     ->label('Approuver')
                     ->icon('heroicon-o-check-circle')
                     ->color('success')
-                    ->requiresConfirmation()
+                    ->modalHeading('Approuver et décaisser le prêt')
                     ->visible(fn($record) => $record->status === 'pending')
-                    ->action(function ($record) {
+                    ->form([
+                        Forms\Components\DatePicker::make('disbursement_date')
+                            ->label('Date de décaissement')
+                            ->default(fn($record) => $record->disbursement_date ?? $record->loan_date ?? now())
+                            ->maxDate(now())
+                            ->required(),
+                    ])
+                    ->action(function ($record, array $data) {
                         $service = app(FundService::class);
 
                         if (!$service->canApprove($record->principal_amount, 'loan')) {
@@ -228,7 +242,12 @@ class LoanResource extends Resource
                             return;
                         }
 
-                        $record->update(['status' => 'active', 'disbursement_date' => now()]);
+                        $disbursement = \Carbon\Carbon::parse($data['disbursement_date']);
+                        $record->update([
+                            'status'            => 'active',
+                            'disbursement_date' => $disbursement,
+                            'due_date'          => $disbursement->copy()->addMonths((int) $record->term_months ?: 1),
+                        ]);
 
                         // Générer automatiquement l'échéancier de remboursement
                         $record->generateSchedules();
@@ -302,7 +321,7 @@ class LoanResource extends Resource
                             ->send();
                     }),
             ])
-            ->defaultSort('created_at', 'desc');
+            ->defaultSort('loan_date', 'desc');
     }
 
     public static function infolist(Infolist $infolist): Infolist
@@ -321,6 +340,7 @@ class LoanResource extends Resource
                             Infolists\Components\TextEntry::make('total_to_repay')->label('Total à rembourser')->numeric(decimalPlaces: 2)->suffix(' ' . \App\Models\Setting::get('currency', 'Gourdes'))->icon('heroicon-m-banknotes'),
                             Infolists\Components\TextEntry::make('balance_remaining')->label('Solde restant')->numeric(decimalPlaces: 2)->suffix(' ' . \App\Models\Setting::get('currency', 'Gourdes'))->icon('heroicon-m-scale'),
                             Infolists\Components\TextEntry::make('status')->label('Statut')->badge()->icon('heroicon-m-check-badge'),
+                            Infolists\Components\TextEntry::make('loan_date')->label('Date du prêt')->date('d/m/Y')->icon('heroicon-m-calendar'),
                             Infolists\Components\TextEntry::make('disbursement_date')->label('Décaissement')->date('d/m/Y')->icon('heroicon-m-calendar'),
                             Infolists\Components\TextEntry::make('due_date')->label('Échéance')->date('d/m/Y')->icon('heroicon-m-calendar-days'),
                         ]),
