@@ -40,7 +40,17 @@ class LoanResource extends Resource
                         ->searchable()
                         ->preload()
                         ->required()
-                        ->helperText(fn() => '💰 Fonds disponible : ' . number_format(app(FundService::class)->getAvailableBalance(), 2) . ' $'),
+                        ->live()
+                        ->helperText(function (Get $get): string {
+                            $text   = '💰 Fonds disponible : ' . number_format(app(FundService::class)->getAvailableBalance(), 2) . ' $';
+                            $member = \App\Models\Member::find($get('member_id'));
+                            if ($member) {
+                                $text .= ' | Cotisé : ' . number_format($member->total_contributed, 2)
+                                    . ' $ | Prêt max (x' . Setting::get('max_loan_multiplier', 3) . ') : '
+                                    . number_format($member->max_loan_amount, 2) . ' $';
+                            }
+                            return $text;
+                        }),
 
                     Forms\Components\Select::make('status')
                         ->label('Statut')
@@ -63,6 +73,16 @@ class LoanResource extends Resource
                         ->numeric()
                         ->required()
                         ->minValue(1)
+                        ->rule(fn(Get $get) => function (string $attribute, $value, \Closure $fail) use ($get) {
+                            $member = \App\Models\Member::find($get('member_id'));
+                            if (! $member) return;
+                            $max = $member->max_loan_amount;
+                            if ((float) $value > $max) {
+                                $fail('Le montant dépasse le plafond du membre : '
+                                    . Setting::get('max_loan_multiplier', 3) . ' x ' . number_format($member->total_contributed, 2)
+                                    . ' $ cotisés = ' . number_format($max, 2) . ' $ maximum.');
+                            }
+                        })
                         ->live(debounce: 500)
                         ->afterStateUpdated(fn(Get $get, Set $set) => self::recalculate($get, $set)),
 
@@ -232,6 +252,18 @@ class LoanResource extends Resource
                     ])
                     ->action(function ($record, array $data) {
                         $service = app(FundService::class);
+
+                        $max = $record->member->max_loan_amount;
+                        if ((float) $record->principal_amount > $max) {
+                            Notification::make()
+                                ->title('Plafond du membre dépassé')
+                                ->body('Montant demandé : ' . number_format($record->principal_amount, 2)
+                                    . ' $ | Maximum autorisé (' . Setting::get('max_loan_multiplier', 3) . ' x cotisations) : '
+                                    . number_format($max, 2) . ' $')
+                                ->danger()
+                                ->send();
+                            return;
+                        }
 
                         if (!$service->canApprove($record->principal_amount, 'loan')) {
                             Notification::make()
