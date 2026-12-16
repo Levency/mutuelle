@@ -16,7 +16,7 @@ class StatsOverviewWidget extends BaseWidget
 
     protected function getStats(): array
     {
-        $globalBalance     = Fund::latest()->first()?->balance_after ?? 0;
+        $globalBalance     = app(\App\Services\FundService::class)->getGrossBalance();
         $activeMembers     = Member::where('status', 'active')->count();
         $pendingHelp       = HelpRequest::where('status', 'pending')->count();
         $pendingLoans      = Loan::where('status', 'pending')->count();

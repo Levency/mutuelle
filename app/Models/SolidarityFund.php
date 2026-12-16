@@ -25,7 +25,10 @@ class SolidarityFund extends Model
      */
     public static function currentBalance(): float
     {
-        return (float) static::latest()->first()?->balance_after ?? 0;
+        $inflow  = (float) static::where('type', 'inflow')->sum('amount');
+        $outflow = (float) static::where('type', 'outflow')->sum('amount');
+
+        return round($inflow - $outflow, 2);
     }
 
     public function reference()

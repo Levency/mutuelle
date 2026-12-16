@@ -56,38 +56,129 @@ class Loan extends Model
         return $this->morphMany(Validation::class, 'valuable');
     }
 
+    /**
+     * Tableau d'amortissement à taux dégressif.
+     *
+     * Le capital est remboursé par parts égales ; l'intérêt de chaque mois est
+     * calculé sur le capital restant dû (taux annuel / 12). Les mensualités
+     * diminuent donc au fil du temps.
+     *
+     * @return array<int, array{principal: float, interest: float, amount: float, remaining: float}>
+     */
+    public static function degressiveInstallments(float $principal, float $annualRate, int $months): array
+    {
+        $months      = max(1, $months);
+        $monthlyRate = max(0, $annualRate) / 100 / 12;
+        $basePart    = round($principal / $months, 2);
+        $remaining   = round($principal, 2);
+        $rows        = [];
+
+        for ($i = 1; $i <= $months; $i++) {
+            $interest = round($remaining * $monthlyRate, 2);
+            $part     = $i === $months ? $remaining : min($basePart, $remaining);
+            $remaining = round($remaining - $part, 2);
+
+            $rows[] = [
+                'principal' => $part,
+                'interest'  => $interest,
+                'amount'    => round($part + $interest, 2),
+                'remaining' => $remaining,
+            ];
+        }
+
+        return $rows;
+    }
+
+    /**
+     * Total à rembourser (capital + intérêts dégressifs).
+     */
+    public static function degressiveTotal(float $principal, float $annualRate, int $months): float
+    {
+        return round(array_sum(array_column(self::degressiveInstallments($principal, $annualRate, $months), 'amount')), 2);
+    }
+
+    public function repaidAmount(): float
+    {
+        return (float) $this->repayments()->sum('amount_paid');
+    }
+
+    /**
+     * Prêt passé "En cours" : s'assure qu'il a une date de décaissement,
+     * un échéancier et une sortie dans le journal de caisse (une seule fois).
+     */
+    public function ensureDisbursed(): void
+    {
+        if ($this->status !== 'active') return;
+
+        if (! $this->disbursement_date) {
+            $start = \Carbon\Carbon::parse($this->loan_date ?? now());
+            $this->disbursement_date = $start;
+            $this->due_date          = $start->copy()->addMonths((int) $this->term_months ?: 1);
+            $this->saveQuietly();
+        }
+
+        if (! $this->schedules()->exists()) {
+            $this->generateSchedules();
+        }
+
+        $alreadyLogged = Fund::where('type', 'outflow')
+            ->where('reference_type', self::class)
+            ->where('reference_id', $this->id)
+            ->exists();
+
+        if (! $alreadyLogged) {
+            app(\App\Services\FundService::class)->logMovement(
+                'outflow',
+                (float) $this->principal_amount,
+                "Décaissement prêt #{$this->id} — {$this->member->full_name}",
+                $this
+            );
+        }
+    }
+
     public function generateSchedules(): void
     {
         $this->schedules()->delete();
 
-        // Sécurité pour les anciens prêts : recalculer le total si manquant
-        if ($this->total_to_repay <= 0) {
-            $principal = (float) $this->principal_amount;
-            $rate = (float) $this->interest_rate;
-            $months = (int) $this->term_months ?: 1;
-            $interest = $principal * ($rate / 100) * ($months / 12);
-            $this->total_to_repay = round($principal + $interest, 2);
-            $this->balance_remaining = $this->total_to_repay;
-            $this->save();
-        }
-        
-        $term = $this->term_months ?: 1;
-
-        $monthlyPrincipal = $this->total_to_repay / $term;
+        $term      = (int) $this->term_months ?: 1;
         $startDate = $this->disbursement_date ? \Carbon\Carbon::parse($this->disbursement_date) : now();
-        
-        $totalPlanned = 0;
-        for ($i = 1; $i <= $term; $i++) {
-            $amount = ($i === $term) 
-                ? ($this->total_to_repay - $totalPlanned) 
-                : round($monthlyPrincipal, 2);
-                
+        $installments = self::degressiveInstallments((float) $this->principal_amount, (float) $this->interest_rate, $term);
+        $degressiveTotal = round(array_sum(array_column($installments, 'amount')), 2);
+
+        // Les anciens prêts (calculés en intérêt simple) déjà en cours gardent
+        // leur total : on répartit ce total en parts égales pour ne pas modifier
+        // les montants convenus. Les prêts neufs suivent le taux dégressif.
+        $isLegacy = $this->status !== 'pending'
+            && (float) $this->total_to_repay > 0
+            && abs((float) $this->total_to_repay - $degressiveTotal) > 0.01;
+
+        if ($isLegacy) {
+            $total = (float) $this->total_to_repay;
+            $base  = round($total / $term, 2);
+            $amounts = [];
+            for ($i = 1; $i <= $term; $i++) {
+                $amounts[] = $i === $term ? round($total - $base * ($term - 1), 2) : $base;
+            }
+        } else {
+            $amounts = array_column($installments, 'amount');
+            if (abs((float) $this->total_to_repay - $degressiveTotal) > 0.01) {
+                $this->total_to_repay    = $degressiveTotal;
+                $this->balance_remaining = max(0, round($degressiveTotal - $this->repaidAmount(), 2));
+                $this->saveQuietly();
+            }
+        }
+
+        foreach ($amounts as $index => $amount) {
             $this->schedules()->create([
-                'due_date' => $startDate->copy()->addMonths($i),
+                'due_date'   => $startDate->copy()->addMonths($index + 1),
                 'amount_due' => $amount,
-                'status' => 'pending',
+                'status'     => 'pending',
             ]);
-            $totalPlanned += $amount;
+        }
+
+        // Ré-imputer les remboursements déjà reçus sur le nouvel échéancier
+        if ($this->repayments()->exists()) {
+            $this->recalculateSchedules();
         }
     }
 
@@ -152,15 +243,46 @@ class Loan extends Model
     {
         parent::boot();
 
-        static::creating(function ($loan) {
-            // Simple interest calculation: Principal + (Principal * (InterestRate/100) * (Months/12))
-            $principal = (float) $loan->principal_amount;
-            $rate = (float) $loan->interest_rate;
-            $months = (int) $loan->term_months;
-            
-            $interest = $principal * ($rate / 100) * ($months / 12);
-            $loan->total_to_repay = round($principal + $interest, 2);
+        static::creating(function (Loan $loan) {
+            $loan->loan_date ??= now()->toDateString();
+            $loan->total_to_repay    = self::degressiveTotal((float) $loan->principal_amount, (float) $loan->interest_rate, (int) $loan->term_months);
             $loan->balance_remaining = $loan->total_to_repay;
+        });
+
+        // Modification des conditions d'un prêt existant : on recalcule le total
+        // et le solde en tenant compte des remboursements déjà effectués.
+        static::updating(function (Loan $loan) {
+            if ($loan->isDirty(['principal_amount', 'interest_rate', 'term_months'])) {
+                $loan->total_to_repay    = self::degressiveTotal((float) $loan->principal_amount, (float) $loan->interest_rate, (int) $loan->term_months);
+                $loan->balance_remaining = max(0, round($loan->total_to_repay - $loan->repaidAmount(), 2));
+            }
+
+            if ($loan->isDirty(['disbursement_date', 'term_months']) && $loan->disbursement_date) {
+                $loan->due_date = \Carbon\Carbon::parse($loan->disbursement_date)->addMonths((int) $loan->term_months ?: 1);
+            }
+        });
+
+        static::created(function (Loan $loan) {
+            // Prêt saisi directement "En cours" (ex. prêt déjà accordé)
+            $loan->ensureDisbursed();
+        });
+
+        static::updated(function (Loan $loan) {
+            $termsChanged = $loan->wasChanged(['principal_amount', 'interest_rate', 'term_months', 'disbursement_date']);
+            $justActivated = $loan->wasChanged('status')
+                && $loan->status === 'active'
+                && in_array($loan->getOriginal('status'), ['pending', 'rejected', null], true);
+
+            // Pendant l'événement "updated", Laravel n'a pas encore synchronisé
+            // les valeurs d'origine : sans cela, une sauvegarde imbriquée
+            // relancerait cet événement en boucle.
+            $loan->syncOriginal();
+
+            if ($justActivated) {
+                $loan->ensureDisbursed();
+            } elseif ($termsChanged && $loan->schedules()->exists()) {
+                $loan->generateSchedules();
+            }
         });
     }
 

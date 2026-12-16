@@ -16,8 +16,7 @@ class FundDistributionWidget extends ChartWidget
     {
         $totalInLoans = Loan::where('status', 'active')->sum('balance_remaining');
         $totalInHelp = HelpRequest::where('status', 'paid')->sum('amount_requested');
-        $globalBalance = Fund::latest()->first()?->balance_after ?? 0;
-        $available = max(0, $globalBalance - $totalInLoans);
+        $available = app(\App\Services\FundService::class)->getAvailableBalance();
 
         return [
             'datasets' => [

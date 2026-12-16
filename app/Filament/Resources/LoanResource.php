@@ -66,7 +66,7 @@ class LoanResource extends Resource
                 ])->columns(2),
 
             Forms\Components\Section::make('Calculateur de Prêt')
-                ->description('Le montant total et la mensualité sont calculés automatiquement en intérêt simple.')
+                ->description('Taux dégressif : le capital est remboursé par parts égales et l\'intérêt de chaque mois est calculé sur le capital restant dû (taux annuel ÷ 12). Les mensualités diminuent chaque mois.')
                 ->schema([
                     Forms\Components\TextInput::make('principal_amount')
                         ->label('Capital demandé ($)')
@@ -87,7 +87,7 @@ class LoanResource extends Resource
                         ->afterStateUpdated(fn(Get $get, Set $set) => self::recalculate($get, $set)),
 
                     Forms\Components\TextInput::make('interest_rate')
-                        ->label('Taux d\'intérêt (%)')
+                        ->label('Taux d\'intérêt annuel dégressif (%)')
                         ->numeric()
                         ->default(fn() => Setting::get('default_loan_interest_rate', 10))
                         ->minValue(0)
@@ -116,24 +116,24 @@ class LoanResource extends Resource
                         }),
 
                     Forms\Components\Placeholder::make('total_display')
-                        ->label('💰 Total à rembourser ($)')
+                        ->label('💰 Total à rembourser')
                         ->content(function (Get $get): string {
-                            $principal = floatval($get('principal_amount') ?? 0);
-                            $rate      = floatval($get('interest_rate') ?? 0);
-                            $months    = intval($get('term_months') ?? 0);
-                            $total     = $principal + ($principal * ($rate / 100) * ($months / 12));
-                            return number_format($total, 2) . ' $';
+                            $rows = self::previewInstallments($get);
+                            if (! $rows) return '–';
+                            $interest = array_sum(array_column($rows, 'interest'));
+                            return number_format(array_sum(array_column($rows, 'amount')), 2) . ' (dont intérêts : ' . number_format($interest, 2) . ')';
                         }),
 
                     Forms\Components\Placeholder::make('monthly_payment')
-                        ->label('📅 Mensualité estimée ($)')
+                        ->label('📅 Mensualités dégressives')
                         ->content(function (Get $get): string {
-                            $principal = floatval($get('principal_amount') ?? 0);
-                            $rate      = floatval($get('interest_rate') ?? 0);
-                            $months    = intval($get('term_months') ?? 1);
-                            if ($months <= 0) return '–';
-                            $total = $principal + ($principal * ($rate / 100) * ($months / 12));
-                            return number_format($total / $months, 2) . ' $ / mois';
+                            $rows = self::previewInstallments($get);
+                            if (! $rows) return '–';
+                            $first = $rows[0]['amount'];
+                            $last  = end($rows)['amount'];
+                            return count($rows) === 1
+                                ? number_format($first, 2) . ' (1 mois)'
+                                : '1er mois : ' . number_format($first, 2) . ' → dernier mois : ' . number_format($last, 2);
                         }),
                 ])->columns(3),
 
@@ -156,23 +156,23 @@ class LoanResource extends Resource
                         ->helperText('Calculée automatiquement selon la durée.'),
                 ])->columns(3),
 
-            Forms\Components\Hidden::make('total_to_repay'),
-            Forms\Components\Hidden::make('balance_remaining'),
         ]);
+    }
+
+    protected static function previewInstallments(Get $get): array
+    {
+        $principal = floatval($get('principal_amount') ?? 0);
+        $months    = intval($get('term_months') ?? 0);
+        if ($principal <= 0 || $months <= 0) return [];
+
+        return Loan::degressiveInstallments($principal, floatval($get('interest_rate') ?? 0), $months);
     }
 
     protected static function recalculate(Get $get, Set $set): void
     {
-        $principal = floatval($get('principal_amount') ?? 0);
-        $rate      = floatval($get('interest_rate') ?? 0);
+        // Le total et le solde sont calculés par le modèle Loan (taux dégressif) ;
+        // ici on met seulement à jour la date d'échéance affichée.
         $months    = intval($get('term_months') ?? 0);
-        
-        // Calcul financier
-        $total     = $principal + ($principal * ($rate / 100) * ($months / 12));
-        $set('total_to_repay', round($total, 2));
-        $set('balance_remaining', round($total, 2));
-
-        // Calcul de la date d'échéance
         $startDate = $get('disbursement_date');
         if ($startDate && $months > 0) {
             $set('due_date', \Carbon\Carbon::parse($startDate)->addMonths($months)->format('Y-m-d'));
@@ -275,22 +275,16 @@ class LoanResource extends Resource
                         }
 
                         $disbursement = \Carbon\Carbon::parse($data['disbursement_date']);
+                        // Prêt pas encore décaissé : on applique le taux dégressif
+                        $total = Loan::degressiveTotal((float) $record->principal_amount, (float) $record->interest_rate, (int) $record->term_months);
                         $record->update([
                             'status'            => 'active',
+                            'total_to_repay'    => $total,
+                            'balance_remaining' => $total,
                             'disbursement_date' => $disbursement,
                             'due_date'          => $disbursement->copy()->addMonths((int) $record->term_months ?: 1),
                         ]);
-
-                        // Générer automatiquement l'échéancier de remboursement
-                        $record->generateSchedules();
-
-                        // Enregistrer la sortie dans le journal de caisse
-                        $service->logMovement(
-                            'outflow',
-                            $record->principal_amount,
-                            "Décaissement prêt #{$record->id} — {$record->member->full_name}",
-                            $record
-                        );
+                        // L'échéancier et la sortie de caisse sont créés par le modèle Loan
 
                         Notification::make()->title('Prêt approuvé et décaissé')->success()->send();
                     }),

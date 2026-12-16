@@ -28,10 +28,10 @@ class Fund extends Model
         parent::boot();
 
         static::creating(function ($fund) {
-            $lastBalance = static::latest()->first()?->balance_after ?? 0;
-            $fund->balance_after = $fund->type === 'inflow' 
-                ? $lastBalance + $fund->amount 
-                : $lastBalance - $fund->amount;
+            $current = app(\App\Services\FundService::class)->getGrossBalance();
+            $fund->balance_after = $fund->type === 'inflow'
+                ? $current + $fund->amount
+                : $current - $fund->amount;
         });
     }
 }
