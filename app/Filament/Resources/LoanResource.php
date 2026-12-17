@@ -46,7 +46,7 @@ class LoanResource extends Resource
                             $member = \App\Models\Member::find($get('member_id'));
                             if ($member) {
                                 $text .= ' | Cotisé : ' . number_format($member->total_contributed, 2)
-                                    . ' $ | Prêt max (x' . Setting::get('max_loan_multiplier', 3) . ') : '
+                                    . ' $ | Prêt max (x' . Setting::get('max_loan_multiplier', 4) . ') : '
                                     . number_format($member->max_loan_amount, 2) . ' $';
                             }
                             return $text;
@@ -79,7 +79,7 @@ class LoanResource extends Resource
                             $max = $member->max_loan_amount;
                             if ((float) $value > $max) {
                                 $fail('Le montant dépasse le plafond du membre : '
-                                    . Setting::get('max_loan_multiplier', 3) . ' x ' . number_format($member->total_contributed, 2)
+                                    . Setting::get('max_loan_multiplier', 4) . ' x ' . number_format($member->total_contributed, 2)
                                     . ' $ cotisés = ' . number_format($max, 2) . ' $ maximum.');
                             }
                         })
@@ -258,7 +258,7 @@ class LoanResource extends Resource
                             Notification::make()
                                 ->title('Plafond du membre dépassé')
                                 ->body('Montant demandé : ' . number_format($record->principal_amount, 2)
-                                    . ' $ | Maximum autorisé (' . Setting::get('max_loan_multiplier', 3) . ' x cotisations) : '
+                                    . ' $ | Maximum autorisé (' . Setting::get('max_loan_multiplier', 4) . ' x cotisations) : '
                                     . number_format($max, 2) . ' $')
                                 ->danger()
                                 ->send();

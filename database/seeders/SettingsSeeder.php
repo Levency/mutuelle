@@ -20,7 +20,7 @@ class SettingsSeeder extends Seeder
 
             // Prêts
             ['key' => 'default_loan_interest_rate', 'value' => '10', 'group' => 'loans', 'label' => "Taux d'intérêt par défaut (%)", 'type' => 'number'],
-            ['key' => 'max_loan_multiplier', 'value' => '3', 'group' => 'loans', 'label' => 'Multiplicateur max du prêt (x cotisations)', 'type' => 'number'],
+            ['key' => 'max_loan_multiplier', 'value' => '4', 'group' => 'loans', 'label' => 'Multiplicateur max du prêt (x cotisations)', 'type' => 'number'],
             ['key' => 'max_active_loans', 'value' => '1', 'group' => 'loans', 'label' => 'Nombre maximum de prêts actifs par membre', 'type' => 'number'],
             ['key' => 'loan_late_fee_rate', 'value' => '2', 'group' => 'loans', 'label' => "Taux de pénalité de retard (%)", 'type' => 'number'],
             ['key' => 'loan_late_fee_type', 'value' => 'weekly', 'group' => 'loans', 'label' => "Fréquence pénalité prêt (weekly/monthly)", 'type' => 'string'],

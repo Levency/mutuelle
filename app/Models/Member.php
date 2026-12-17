@@ -203,11 +203,11 @@ class Member extends Authenticatable
     }
 
     /**
-     * Calcule le montant maximum de prêt autorisé (3x le total cotisé).
+     * Calcule le montant maximum de prêt autorisé (4x le total cotisé par défaut, réglable dans Paramètres).
      */
     public function getMaxLoanAmountAttribute(): float
     {
-        $multiplier = Setting::get('max_loan_multiplier', 3);
+        $multiplier = Setting::get('max_loan_multiplier', 4);
         return $this->total_contributed * $multiplier;
     }
 
